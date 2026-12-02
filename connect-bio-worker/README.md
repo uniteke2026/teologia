@@ -13,7 +13,14 @@ O Worker em worker.js foi preparado para servir **HTML real**, com Open Graph po
 
 ## Limitações
 - O Worker foi preparado e validado sintaticamente, não implantado em Cloudflare; requer acesso ao domínio e conta.
-- O preview usa a foto da Bio, primeira imagem de produto, imagem social da marca ou fallback, nessa ordem. A rota /og/SLUG fornece URL estável e obtém imagem atual, sem expor links assinados temporários no metadado.
+- O preview usa a arte personalizada salva em Divulgação, foto da Bio, primeira imagem de produto, imagem social da marca ou fallback. A rota /og/SLUG serve a imagem e o parâmetro de versão altera a URL da imagem após a edição.
 - O checkout continua externo ou WhatsApp. Não há processamento de pagamentos pelo Connect.
 - URLs de catálogo no Worker apontam à homologação até a troca definitiva; atualizar MAIN no lançamento oficial.
 - Não use service_role nem secrets no Worker. A API pública só retorna empresas ativas.
+## Central de divulgação V8
+- Painéis de empresário e especialista: aba Divulgação, título, descrição, mensagem, cartão PNG 1200 × 630, cópia, WhatsApp e QR Code SVG.
+- API independente `connect-share` e tabela privada `connect_share_preferences`; gravação exige sessão e conta habilitada. A consulta pública verifica aprovação/atividade antes de retornar os dados.
+- Rotas do Worker: `/SLUG`, `/vitrine/SLUG`, `/especialista/UUID`, e suas correspondentes `/og/...`. O catálogo e perfil profissional usam uma página de entrada com link para a página completa em homologação.
+- Antes de ativar o domínio no admin, implante a versão atual do Worker, verifique `shareVersion: 2` em `/__connect_bio_health`, e teste os três tipos de rota, incluindo a imagem e a autorização de acesso. O domínio é armazenado sem `https://`.
+- O painel oferece links existentes enquanto o domínio está vazio. Sem Worker implantado, os metadados personalizados ainda não são entregues aos aplicativos externos.
+- Teste autenticado e compartilhamento real no WhatsApp são necessários antes de promover para `/connect/`.
