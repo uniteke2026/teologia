@@ -8,7 +8,9 @@ const HANDLE=/^[a-z0-9][a-z0-9-]{1,47}$/;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function safe(s){try{const raw=String(s||'').trim();if(!raw||/[\s\x00-\x1f\x7f\\]/.test(raw)||(/^[a-z][a-z0-9+.-]*:/i.test(raw)&&!/^https?:\/\//i.test(raw)))return '';const u=new URL(/^https?:\/\//i.test(raw)?raw:'https://'+raw);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password&&u.hostname.includes('.')?u.href:''}catch{return ''}}
 function asset(s){try{const u=new URL(s);if(u.protocol!=='https:'||u.username||u.password||u.port)return '';if(u.hostname==='mlnwcpbeqianfnymfvsh.supabase.co'&&/^\/storage\/v1\/object\/(?:sign\/connect-banners\/|public\/connect-brand-public\/)/.test(u.pathname))return u.href;if(u.hostname==='universidadekerigma.com.br'&&u.pathname.startsWith('/connect/'))return u.href;return ''}catch{return ''}}
-async function api(fn,action,body={}){const r=await fetch(API+fn,{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify({action,...body}),redirect:'error'});if(r.status===404)return null;if(!r.ok)throw Error('Upstream unavailable');return r.json()}
+async function upstream(fn,action,body={}){return fetch(API+fn,{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({action,...body}),redirect:'error'});}
+async function api(fn,action,body={}){const r=await upstream(fn,action,body);if(r.status===404)return null;if(!r.ok){console.error('connect upstream',fn,r.status);throw Error('Upstream unavailable: '+fn+' '+r.status)}return r.json();}
+async function upstreamHealth(){const probes=[['connect-share','public',{role:'business',ref:'00000000-0000-4000-8000-000000000000'}],['connect-v8-panel','public_bio',{handle:'zz-connect-health-nonexistent-0000'}],['connect-brand','public_brand',{}]];return Object.fromEntries(await Promise.all(probes.map(async ([fn,action,body])=>{try{const r=await upstream(fn,action,body);return [fn,{status:r.status,expected:fn==='connect-brand'?200:404,contentType:(r.headers.get('content-type')||'').split(';')[0]}]}catch(e){console.error('connect probe',fn,e instanceof Error?e.message:'unknown');return [fn,{status:0,error:'upstream_fetch_failed'}]}})));}
 function kcCatalogCents(raw){const s=String(raw??'').trim().replace(/^R\$\s*/i,'').replace(/\s/g,'');if(!s)return null;let n;if(/^\d+(?:,\d{1,2})?$/.test(s)||/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(s))n=Number(s.replace(/\./g,'').replace(',','.'));else if(/^\d+\.\d{1,2}$/.test(s))n=Number(s);else return null;const c=Math.round(n*100);return Number.isSafeInteger(c)&&c>=0&&c<=999999999?c:null}
 function kcCatalogQuote(v){return !String(v||'').trim()||/^(?:preço\s+)?sob consulta$|^solicitar orçamento$|^a combinar$/i.test(String(v).trim())}
 function kcCatalogPrice(v){const c=kcCatalogCents(v);return c!==null?new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(c/100).replace(/\u00a0/g,' '):kcCatalogQuote(v)?'Sob consulta':String(v)}
@@ -32,13 +34,13 @@ export default {async fetch(request,env){
  const u=new URL(request.url);
  if(!['GET','HEAD'].includes(request.method))return response('Método não permitido',405);
  if(env.BIO_HOST&&u.hostname!==env.BIO_HOST)return response('Domínio não autorizado',404);
- if(u.pathname==='/__connect_bio_health')return new Response(JSON.stringify({service:'kerigma-connect-bio-v1',project:'mlnwcpbeqianfnymfvsh',shareVersion:2}),{headers:{'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'https://universidadekerigma.com.br','Vary':'Origin'}});
+ if(u.pathname==='/__connect_bio_health')return new Response(JSON.stringify({service:'kerigma-connect-bio-v1',project:'mlnwcpbeqianfnymfvsh',shareVersion:2,build:'upstream-diagnostics-v1',...(u.searchParams.get('upstream')==='1'?{upstream:await upstreamHealth()}:{})}),{headers:{'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'https://universidadekerigma.com.br','Vary':'Origin'}});
  if(u.pathname==='/')return Response.redirect(MAIN,302);
  const parts=u.pathname.split('/').filter(Boolean),isOg=parts[0]==='og';if(isOg)parts.shift();
  let role='business',kind='bio';if(parts[0]==='especialista'){role='specialist';kind='specialist';parts.shift()}else if(parts[0]==='vitrine'){kind='catalog';parts.shift()}
  const ref=parts[0];if(parts.length!==1||!(role==='specialist'?UUID.test(ref):HANDLE.test(ref)))return response('Página indisponível',404);
  try{
-  let social=null;try{social=await api('connect-share','public',{role,ref})}catch{}
+  let social=null;try{social=await api('connect-share','public',{role,ref})}catch(e){if(role==='specialist')throw e;console.error('connect share unavailable',e instanceof Error?e.message:'unknown')}
   if(role==='specialist'&&!social)return response('Página indisponível',404);
   const p=role==='business'?await api('connect-v8-panel','public_bio',{handle:ref}):null;if(role==='business'&&!p)return response('Página indisponível',404);
   let brand={};try{brand=await api('connect-brand','public_brand')||{}}catch{}
@@ -51,5 +53,5 @@ export default {async fetch(request,env){
   const canonical=u.origin+route,version=social?.version?'?v='+encodeURIComponent(social.version):'',ogImage=u.origin+'/og'+route+version;
   if(kind==='catalog'&&social){const target=MAIN+'catalogo/?u='+encodeURIComponent(ref);social={...social,destination:target};return response(request.method==='HEAD'?null:renderSpecialist(social,canonical,ogImage).replace('Conhecer perfil e portfólio ↗','Ver produtos e serviços ↗'));}
   return response(request.method==='HEAD'?null:role==='specialist'?renderSpecialist(social,canonical,ogImage):render(p,brand,canonical,ogImage,social||{}));
- }catch{return response('Serviço temporariamente indisponível',503)}
+ }catch(e){console.error('connect route',kind,e instanceof Error?e.message:'unknown');return response('Serviço temporariamente indisponível',503)}
 }};
